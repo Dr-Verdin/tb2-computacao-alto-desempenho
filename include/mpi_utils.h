@@ -42,6 +42,16 @@ int gather_final_data(Simulation *simulation, const Config *config, int rank,
                       const MpiDecomposition *decomp,
                       const LocalSimulation *local);
 
+// Executa a simulação paralela utilizando MPI e OpenMP e reúne os resultados
+// finais.
+int run_simulation(LocalSimulation *local, const Config *config,
+                   const MpiDecomposition *decomp,
+                   GlobalSimulationResult *global_result);
+
+// Soma as estatísticas finais calculadas por todos os processos.
+int reduce_final_statistics(const LocalResult *local_result,
+                            LocalResult *global_result);
+
 // Libera os vetores da decomposição.
 void free_decomposition(MpiDecomposition *decomp);
 

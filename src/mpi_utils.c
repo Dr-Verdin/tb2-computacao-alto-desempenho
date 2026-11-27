@@ -55,10 +55,12 @@ int calculate_decomposition(const Config *config, int rank, int size,
     }
 
     // Aloca os vetores utilizados na distribuição dos dados.
-    decomp->send_counts = malloc(size * sizeof(int));
-    decomp->displs = malloc(size * sizeof(int));
-    decomp->send_counts_bytes = malloc(size * sizeof(int));
-    decomp->displs_bytes = malloc(size * sizeof(int));
+    size_t vector_size = (size_t)size * sizeof(int);
+
+    decomp->send_counts = malloc(vector_size);
+    decomp->displs = malloc(vector_size);
+    decomp->send_counts_bytes = malloc(vector_size);
+    decomp->displs_bytes = malloc(vector_size);
 
     int allocation_error =
         (decomp->send_counts == NULL || decomp->displs == NULL ||
@@ -222,6 +224,62 @@ void exchange_halos(LocalSimulation *local, const Config *config,
                  decomp->anterior_proc, 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 }
 
+// Executa a simulação paralela utilizando MPI e OpenMP e reúne os resultados
+// finais.
+int run_simulation(LocalSimulation *local, const Config *config,
+                   const MpiDecomposition *decomp,
+                   GlobalSimulationResult *global_result) {
+    // Inicializa os resultados globais.
+    memset(global_result, 0, sizeof(GlobalSimulationResult));
+    global_result->pico_passo = -1;
+
+    // Resultados calculados localmente por cada processo.
+    LocalResult local_result = {0};
+
+    // Variáveis para os resultados consolidados.
+    long long novas_ignicoes_globais = 0;
+    long long chamas_globais = 0;
+
+    // Troca os halos antes da primeira iteração.
+    exchange_halos(local, config, decomp);
+
+    for (int passo = 0; passo < config->P; passo++) {
+        // Executa uma iteração local.
+        simulate_local_step(local, config, passo, &local_result);
+
+        global_result->passos_executados++;
+
+        // Soma as novas ignições de todos os processos.
+        MPI_Allreduce(&local_result.novas_ignicoes, &novas_ignicoes_globais, 1,
+                      MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
+
+        global_result->total_novas_ignicoes += novas_ignicoes_globais;
+
+        // Atualiza o pico de ignições, mantendo o primeiro passo em caso de
+        // empate.
+        if (novas_ignicoes_globais > global_result->pico_quantidade) {
+            global_result->pico_quantidade = novas_ignicoes_globais;
+            global_result->pico_passo = passo;
+        }
+
+        // Soma a quantidade de células em chamas de todos os processos.
+        MPI_Allreduce(&local_result.em_chamas, &chamas_globais, 1,
+                      MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
+
+        // Encerra a simulação se não houver mais células em chamas.
+        if (chamas_globais == 0)
+            break;
+
+        // Troca os halos para a próxima iteração.
+        exchange_halos(local, config, decomp);
+    }
+
+    // Guarda as estatísticas locais da última iteração.
+    global_result->resultado_final = local_result;
+
+    return 0;
+}
+
 // Reúne os estados e tempos finais de todos os processos no processo 0.
 int gather_final_data(Simulation *simulation, const Config *config, int rank,
                       const MpiDecomposition *decomp,
@@ -231,7 +289,7 @@ int gather_final_data(Simulation *simulation, const Config *config, int rank,
         local->estado_atual + config->C, decomp->send_counts[rank], MPI_INT,
         rank == 0 ? simulation->estado_atual : NULL, decomp->send_counts,
         decomp->displs, MPI_INT, 0, MPI_COMM_WORLD);
-    
+
     if (error != MPI_SUCCESS) {
         fprintf(stderr, "Processo %d: erro no MPI_Gatherv de estados\n", rank);
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -242,11 +300,43 @@ int gather_final_data(Simulation *simulation, const Config *config, int rank,
         local->tempo_atual + config->C, decomp->send_counts[rank], MPI_INT,
         rank == 0 ? simulation->tempo_atual : NULL, decomp->send_counts,
         decomp->displs, MPI_INT, 0, MPI_COMM_WORLD);
-    
+
     if (error != MPI_SUCCESS) {
         fprintf(stderr, "Processo %d: erro no MPI_Gatherv de estados\n", rank);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
+
+    return 0;
+}
+
+// Soma as estatísticas finais calculadas por todos os processos.
+int reduce_final_statistics(const LocalResult *local_result,
+                            LocalResult *global_result) {
+    // Organiza as estatísticas locais em um vetor para a redução.
+    long long local_values[5] = {
+        local_result->nao_combustiveis, local_result->intactas,
+        local_result->em_chamas, local_result->queimadas,
+        local_result->contencao};
+
+    long long global_values[5];
+
+    // Soma os valores de todos os processos e disponibiliza o resultado para
+    // todos.
+    int error = MPI_Allreduce(local_values, global_values, 5, MPI_LONG_LONG_INT,
+                              MPI_SUM, MPI_COMM_WORLD);
+
+    // Verifica se ocorreu algum erro na operação MPI.
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Erro ao reduzir as estatísticas finais\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    // Armazena as estatísticas globais na estrutura de resultado.
+    global_result->nao_combustiveis = global_values[0];
+    global_result->intactas = global_values[1];
+    global_result->em_chamas = global_values[2];
+    global_result->queimadas = global_values[3];
+    global_result->contencao = global_values[4];
 
     return 0;
 }

@@ -29,6 +29,16 @@ typedef struct LocalResult {
     long long contencao;        // Número de células em contenção
 } LocalResult;
 
+// Estrutura para armazenar os resultados globais da execução
+typedef struct {
+    long long total_novas_ignicoes;
+    long long pico_passo;
+    long long pico_quantidade;
+    long long passos_executados;
+
+    LocalResult resultado_final;
+} GlobalSimulationResult;
+
 // Renan: essa função executa um passo completo da simulação local, usaria OMP
 // para paralelizar o trabalho entre as threads Essa função não faz nenhuma
 // comunicação MPI atauliza somente as linhas próprias (nunca halos; halos são

@@ -1,4 +1,5 @@
 #include <mpi.h>
+#include <omp.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -18,10 +19,11 @@ int main(int argc, char **argv) {
 
     int rank, size;
 
+    // Obtém o identificador do processo e a quantidade total de processos.
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    // Verifica o suporte a threads.
+    // Verifica se o suporte a threads solicitado foi disponibilizado.
     if (provided < MPI_THREAD_FUNNELED) {
         if (rank == 0)
             fprintf(stderr, "MPI nao oferece suporte a MPI_THREAD_FUNNELED.\n");
@@ -29,7 +31,7 @@ int main(int argc, char **argv) {
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // Verifica os argumentos.
+    // Verifica se o arquivo de entrada foi informado corretamente.
     if (argc != 2) {
         if (rank == 0)
             fprintf(stderr, "Uso: %s <arquivo_entrada>\n", argv[0]);
@@ -41,10 +43,10 @@ int main(int argc, char **argv) {
     Simulation simulation = {0};
     Config config = {0};
 
-    // Lê a entrada e compartilha a configuração.
+    // Lê os dados de entrada e compartilha a configuração entre os processos.
     read_and_broadcast_input(rank, argv[1], &simulation, &config);
 
-    // Calcula a decomposição entre os processos.
+    // Calcula a distribuição das linhas da matriz entre os processos.
     MpiDecomposition decomp = {0};
 
     if (calculate_decomposition(&config, rank, size, &decomp) != 0) {
@@ -57,7 +59,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Aloca e distribui os dados locais.
+    // Aloca a memória local e distribui os dados da simulação.
     LocalSimulation local = {0};
 
     if (distribute_local_data(&simulation, &config, rank, &decomp, &local) !=
@@ -73,53 +75,47 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Troca os halos antes da primeira iteração.
-    exchange_halos(&local, &config, &decomp);
+    GlobalSimulationResult global_result = {0};
+    double inicio, fim;
 
-    // Armazena os resultados calculados por este processo.
-    LocalResult result = {0};
+    // Sincroniza os processos antes de iniciar a medição do tempo.
+    MPI_Barrier(MPI_COMM_WORLD);
+    inicio = omp_get_wtime();
 
-    // Armazena os resultados consolidados de todos os processos.
-    long long novas_ignicoes_globais = 0;
-    long long total_novas_ignicoes = 0;
-    long long chamas_globais = 0;
+    // Executa a simulação paralela utilizando MPI e OpenMP.
+    run_simulation(&local, &config, &decomp, &global_result);
 
-    for (int passo = 0; passo < config.P; passo++) {
-        // Executa uma iteração local.
-        simulate_local_step(&local, &config, passo, &result);
+    // Sincroniza os processos e registra o tempo total da simulação.
+    MPI_Barrier(MPI_COMM_WORLD);
+    fim = omp_get_wtime();
 
-        // Soma as novas ignições de todos os processos.
-        MPI_Allreduce(&result.novas_ignicoes, &novas_ignicoes_globais, 1,
-                      MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
+    LocalResult global_statistics = {0};
 
-        total_novas_ignicoes += novas_ignicoes_globais;
+    // Reúne as estatísticas finais calculadas por todos os processos.
+    reduce_final_statistics(&global_result.resultado_final, &global_statistics);
 
-        // Soma a quantidade de células em chamas de todos os processos.
-        MPI_Allreduce(&result.em_chamas, &chamas_globais, 1, MPI_LONG_LONG_INT,
-                      MPI_SUM, MPI_COMM_WORLD);
-
-        // Encerra a simulação se não houver mais células em chamas.
-        if (chamas_globais == 0)
-            break;
-
-        // Troca os halos para a próxima iteração.
-        exchange_halos(&local, &config, &decomp);
-    }
-
+    // Reúne os dados locais para reconstruir a matriz completa no processo 0.
     gather_final_data(&simulation, &config, rank, &decomp, &local);
 
-    // TEMPORARIO: mostra a distribuicao das linhas.
-    printf("Processo %d: linhas %d ate %d (%d linhas)\n", rank,
-           decomp.start_row, decomp.start_row + decomp.local_rows - 1,
-           decomp.local_rows);
+    // Monta e imprime o resultado final da simulação no processo 0.
+    if (rank == 0) {
+        Result final_result = {0};
 
-    // Libera a memória.
+        build_final_result(&simulation, &global_result, &global_statistics,
+                           fim - inicio, &final_result);
+
+        print_results(&final_result);
+    }
+
+    // Libera a memória utilizada pelas estruturas locais e de decomposição.
     free_local_simulation(&local);
     free_decomposition(&decomp);
 
+    // Libera os dados globais no processo responsável pela entrada.
     if (rank == 0)
         free_simulation(&simulation);
 
+    // Finaliza o ambiente MPI.
     MPI_Finalize();
     return 0;
 }
