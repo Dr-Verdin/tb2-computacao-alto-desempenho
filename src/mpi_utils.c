@@ -22,7 +22,13 @@ void read_and_broadcast_input(int rank, char *filename, Simulation *simulation,
     }
 
     // Compartilha a configuração com todos os processos.
-    MPI_Bcast(config, sizeof(*config), MPI_BYTE, 0, MPI_COMM_WORLD);
+    int error = MPI_Bcast(config, sizeof(*config), MPI_BYTE, 0, MPI_COMM_WORLD);
+
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Processo %d: erro ao compartilhar configuracao\n",
+                rank);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
 }
 
 // Divide as linhas da matriz entre os processos e calcula os dados necessários
@@ -296,13 +302,13 @@ int gather_final_data(Simulation *simulation, const Config *config, int rank,
     }
 
     // Reúne os tempos finais.
-    int error = MPI_Gatherv(
+    error = MPI_Gatherv(
         local->tempo_atual + config->C, decomp->send_counts[rank], MPI_INT,
         rank == 0 ? simulation->tempo_atual : NULL, decomp->send_counts,
         decomp->displs, MPI_INT, 0, MPI_COMM_WORLD);
 
     if (error != MPI_SUCCESS) {
-        fprintf(stderr, "Processo %d: erro no MPI_Gatherv de estados\n", rank);
+        fprintf(stderr, "Processo %d: erro no MPI_Gatherv de tempos\n", rank);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
