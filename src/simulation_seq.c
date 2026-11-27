@@ -69,6 +69,7 @@ static int calculate_ignition(Simulation *s, int linha, int coluna) {
             S += peso;
         }
     }
+    
     // Características da célula que pode pegar fogo.
     long long indice = (long long)linha * C + coluna;
     int cobertura = s->cells[indice].cobertura;
