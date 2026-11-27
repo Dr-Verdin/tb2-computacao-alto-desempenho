@@ -193,7 +193,7 @@ void exchange_halos(LocalSimulation *local, const Config *config,
 
     // Inicializa o halo superior na borda global.
     if (decomp->start_row == 0) {
-        for (int j = 0; j < C; j++){
+        for (int j = 0; j < C; j++) {
             local->estado_atual[j] = ESTADO_NAO_COMBUSTIVEL;
             local->tempo_atual[j] = 0;
         }
@@ -203,11 +203,10 @@ void exchange_halos(LocalSimulation *local, const Config *config,
     if (decomp->start_row + rows == config->L) {
         int halo_inferior = (rows + 1) * C;
 
-        for (int j = 0; j < C; j++){
+        for (int j = 0; j < C; j++) {
             local->estado_atual[halo_inferior + j] = ESTADO_NAO_COMBUSTIVEL;
             local->tempo_atual[halo_inferior + j] = 0;
         }
-
     }
 
     // Envia a primeira linha para o processo anterior
@@ -221,6 +220,35 @@ void exchange_halos(LocalSimulation *local, const Config *config,
     MPI_Sendrecv(local->estado_atual + rows * C, C, MPI_INT,
                  decomp->proximo_proc, 1, local->estado_atual, C, MPI_INT,
                  decomp->anterior_proc, 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+}
+
+// Reúne os estados e tempos finais de todos os processos no processo 0.
+int gather_final_data(Simulation *simulation, const Config *config, int rank,
+                      const MpiDecomposition *decomp,
+                      const LocalSimulation *local) {
+    // Reúne os estados finais.
+    int error = MPI_Gatherv(
+        local->estado_atual + config->C, decomp->send_counts[rank], MPI_INT,
+        rank == 0 ? simulation->estado_atual : NULL, decomp->send_counts,
+        decomp->displs, MPI_INT, 0, MPI_COMM_WORLD);
+    
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Processo %d: erro no MPI_Gatherv de estados\n", rank);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    // Reúne os tempos finais.
+    int error = MPI_Gatherv(
+        local->tempo_atual + config->C, decomp->send_counts[rank], MPI_INT,
+        rank == 0 ? simulation->tempo_atual : NULL, decomp->send_counts,
+        decomp->displs, MPI_INT, 0, MPI_COMM_WORLD);
+    
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Processo %d: erro no MPI_Gatherv de estados\n", rank);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    return 0;
 }
 
 // Libera a memória utilizada pelas estruturas de decomposição.

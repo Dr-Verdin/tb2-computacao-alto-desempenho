@@ -106,6 +106,8 @@ int main(int argc, char **argv) {
         exchange_halos(&local, &config, &decomp);
     }
 
+    gather_final_data(&simulation, &config, rank, &decomp, &local);
+
     // TEMPORARIO: mostra a distribuicao das linhas.
     printf("Processo %d: linhas %d ate %d (%d linhas)\n", rank,
            decomp.start_row, decomp.start_row + decomp.local_rows - 1,

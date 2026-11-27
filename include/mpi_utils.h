@@ -37,6 +37,11 @@ int distribute_local_data(Simulation *simulation, const Config *config,
 void exchange_halos(LocalSimulation *local, const Config *config,
                     const MpiDecomposition *decomp);
 
+// Reúne os estados e tempos finais de todos os processos no processo 0.
+int gather_final_data(Simulation *simulation, const Config *config, int rank,
+                      const MpiDecomposition *decomp,
+                      const LocalSimulation *local);
+
 // Libera os vetores da decomposição.
 void free_decomposition(MpiDecomposition *decomp);
 
