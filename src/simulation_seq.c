@@ -1,6 +1,6 @@
 #include "../include/simulation.h"
-#include <stdlib.h>
 #include <omp.h>
+#include <stdlib.h>
 
 /* Implementação sequencial do núcleo da simulação.
  * Contém funções para calcular ignição, atualizar uma célula,
@@ -11,7 +11,7 @@
 /* Calcula o potencial de ignição da célula (linha,coluna).
  * Retorna o valor inteiro do potencial conforme a especificação.
  */
-static int calculate_ignition(Simulation* s, int linha, int coluna){
+static int calculate_ignition(Simulation *s, int linha, int coluna) {
     int L = s->config.L;
     int C = s->config.C;
 
@@ -22,22 +22,26 @@ static int calculate_ignition(Simulation* s, int linha, int coluna){
     int S = 0;
 
     // Percorre os 8 vizinhos de Moore.
-    for(short dl = -1; dl<2; dl++){
-        for(short dc = -1; dc<2; dc++){
+    for (short dl = -1; dl < 2; dl++) {
+        for (short dc = -1; dc < 2; dc++) {
 
             // Ignora a própria célula.
-            if(dl == 0 && dc == 0) continue;
+            if (dl == 0 && dc == 0)
+                continue;
 
             int viz_linha = linha + dl;
             int viz_coluna = coluna + dc;
 
             // Ignora vizinhos fora da matriz.
-            if(viz_coluna < 0 || viz_linha < 0 || viz_coluna >= C || viz_linha >= L) continue;
+            if (viz_coluna < 0 || viz_linha < 0 || viz_coluna >= C ||
+                viz_linha >= L)
+                continue;
 
-            long long indice = (long long) viz_linha*C + viz_coluna;
+            long long indice = (long long)viz_linha * C + viz_coluna;
 
             // Somente vizinhos em chamas contribuem.
-            if(s->estado_atual[indice] != ESTADO_CHAMAS) continue;
+            if (s->estado_atual[indice] != ESTADO_CHAMAS)
+                continue;
 
             /*
                Direção da propagação:
@@ -48,24 +52,25 @@ static int calculate_ignition(Simulation* s, int linha, int coluna){
 
             // Peso básico: 10 ortogonal, 7 diagonal.
             int peso_basico;
-            if(abs(prop_linha) + abs(prop_coluna) == 1) 
+            if (abs(prop_linha) + abs(prop_coluna) == 1)
                 peso_basico = 10;
-            else 
+            else
                 peso_basico = 7;
 
-             // Alinhamento com o vento.
-             int A = prop_linha*vento_linha + prop_coluna*vento_coluna;
+            // Alinhamento com o vento.
+            int A = prop_linha * vento_linha + prop_coluna * vento_coluna;
 
-             // Peso final influenciado pelo vento.
-             int peso = peso_basico + intensidade*A;
+            // Peso final influenciado pelo vento.
+            int peso = peso_basico + intensidade * A;
 
-             if(peso < 1) peso = 1;
+            if (peso < 1)
+                peso = 1;
 
-            S+=peso;
+            S += peso;
         }
     }
     // Características da célula que pode pegar fogo.
-    long long indice = (long long) linha*C + coluna;
+    long long indice = (long long)linha * C + coluna;
     int cobertura = s->cells[indice].cobertura;
     int umidade = s->cells[indice].umidade;
 
@@ -87,8 +92,8 @@ static int calculate_ignition(Simulation* s, int linha, int coluna){
 /* Atualiza `proximo_estado` e `proximo_tempo` para a célula.
  * Não altera os arrays atuais; escreve apenas nos arrays de próximo.
  */
-static void update_cell(Simulation* s, int linha, int coluna){
-    long long indice = (long long) linha*s->config.C + coluna;
+static void update_cell(Simulation *s, int linha, int coluna) {
+    long long indice = (long long)linha * s->config.C + coluna;
 
     // Não combustível.
     if (s->estado_atual[indice] == ESTADO_NAO_COMBUSTIVEL) {
@@ -99,17 +104,17 @@ static void update_cell(Simulation* s, int linha, int coluna){
     }
 
     // Intacta.
-    if(s->estado_atual[indice] == ESTADO_INTACTA){
+    if (s->estado_atual[indice] == ESTADO_INTACTA) {
         int potencial = calculate_ignition(s, linha, coluna);
 
-        if(potencial >= s->config.limiar){
+        if (potencial >= s->config.limiar) {
             s->proximo_estado[indice] = ESTADO_CHAMAS;
 
-            if(s->cells[indice].cobertura == COBERTURA_VEGETACAO)
+            if (s->cells[indice].cobertura == COBERTURA_VEGETACAO)
                 s->proximo_tempo[indice] = 2;
             else
                 s->proximo_tempo[indice] = 4;
-        }else{
+        } else {
             s->proximo_estado[indice] = ESTADO_INTACTA;
             s->proximo_tempo[indice] = 0;
         }
@@ -117,12 +122,12 @@ static void update_cell(Simulation* s, int linha, int coluna){
     }
 
     // Em chamas.
-    if(s->estado_atual[indice] == ESTADO_CHAMAS){
+    if (s->estado_atual[indice] == ESTADO_CHAMAS) {
         s->proximo_tempo[indice] = s->tempo_atual[indice] - 1;
 
-        if(s->proximo_tempo[indice] == 0)
+        if (s->proximo_tempo[indice] == 0)
             s->proximo_estado[indice] = ESTADO_QUEIMADA;
-        else 
+        else
             s->proximo_estado[indice] = ESTADO_CHAMAS;
 
         return;
@@ -148,9 +153,9 @@ static void update_cell(Simulation* s, int linha, int coluna){
 /* Ativa todas as zonas cuja ativação == passo.
  * Células intactas tornam-se contenção; zonas não apagam fogo.
  */
-static void activate_zones(Simulation* s, int passo){
-    
-    long long total_celulas = (long long) s->config.L * s->config.C;
+static void activate_zones(Simulation *s, int passo) {
+
+    long long total_celulas = (long long)s->config.L * s->config.C;
 
     for (long long indice = 0; indice < total_celulas; indice++) {
         if (s->ativacao[indice] == passo &&
@@ -164,7 +169,7 @@ static void activate_zones(Simulation* s, int passo){
  * contadores em `res` relativos ao próximo passo.
  * Retorna um long long com o número de novas ignições (intacta -> chamas).
  */
-static long long calculate_next_state(Simulation* s, Result *res){
+static long long calculate_next_state(Simulation *s, Result *res) {
     int L = s->config.L;
     int C = s->config.C;
 
@@ -177,84 +182,22 @@ static long long calculate_next_state(Simulation* s, Result *res){
     res->queimadas = 0;
     res->contencao = 0;
 
-    for(int i = 0; i < L; i++){
-        for(int j = 0; j < C; j++){
+    for (int i = 0; i < L; i++) {
+        for (int j = 0; j < C; j++) {
 
             // Calcula o próximo estado
             update_cell(s, i, j);
 
-            long long indice = (long long) i*C + j;
+            long long indice = (long long)i * C + j;
 
             // Nova ignição: intacta -> chamas
-            if (s->estado_atual[indice] == ESTADO_INTACTA && s->proximo_estado[indice] == ESTADO_CHAMAS) {
+            if (s->estado_atual[indice] == ESTADO_INTACTA &&
+                s->proximo_estado[indice] == ESTADO_CHAMAS) {
                 ignicoes++;
             }
 
             // Conta o estado no próximo passo
             switch (s->proximo_estado[indice]) {
-                case ESTADO_NAO_COMBUSTIVEL:
-                    res->nao_combustiveis++;
-                    break;
-
-                case ESTADO_INTACTA:
-                    res->intactas++;
-                    break;
-
-                case ESTADO_CHAMAS:
-                    res->em_chamas++;
-                    break;
-
-                case ESTADO_QUEIMADA:
-                    res->queimadas++;
-                    break;
-
-                case ESTADO_CONTENCAO:
-                    res->contencao++;
-                    break;
-            }
-        }
-    }
-    return ignicoes;
-}
-
-/* Troca os ponteiros dos arrays atual <-> próximo (estado e tempo).
- * Operação em tempo constante.
- */
-static void swap_arrays(Simulation* s){
-    int* temp;
-
-    temp = s->estado_atual;
-    s->estado_atual = s->proximo_estado;
-    s->proximo_estado = temp;
-
-    temp = s->tempo_atual;
-    s->tempo_atual = s->proximo_tempo;
-    s->proximo_tempo = temp;
-}
-
-/* Laço principal sequencial.
- * Ordem por passo: ativar zonas, calcular próximo estado, atualizar
- * estatísticas, trocar buffers e verificar condição de parada.
- */
-void simulate_sequential(Simulation* s, Result *res){
-    int passo = 0;
-
-    // Inicializa os resultados acumulativos
-    res->total_ignicoes = 0;
-    res->pico_quantidade = 0;
-    res->pico_passo = -1;
-
-    // Inicializa as estatísticas com os estados atuais da grade.
-    long long total_cells = (long long)s->config.L * s->config.C;
-
-    res->nao_combustiveis = 0;
-    res->intactas = 0;
-    res->em_chamas = 0;
-    res->queimadas = 0;
-    res->contencao = 0;
-
-    for (long long i = 0; i < total_cells; i++) {
-        switch (s->estado_atual[i]) {
             case ESTADO_NAO_COMBUSTIVEL:
                 res->nao_combustiveis++;
                 break;
@@ -274,6 +217,69 @@ void simulate_sequential(Simulation* s, Result *res){
             case ESTADO_CONTENCAO:
                 res->contencao++;
                 break;
+            }
+        }
+    }
+    return ignicoes;
+}
+
+/* Troca os ponteiros dos arrays atual <-> próximo (estado e tempo).
+ * Operação em tempo constante.
+ */
+static void swap_arrays(Simulation *s) {
+    int *temp;
+
+    temp = s->estado_atual;
+    s->estado_atual = s->proximo_estado;
+    s->proximo_estado = temp;
+
+    temp = s->tempo_atual;
+    s->tempo_atual = s->proximo_tempo;
+    s->proximo_tempo = temp;
+}
+
+/* Laço principal sequencial.
+ * Ordem por passo: ativar zonas, calcular próximo estado, atualizar
+ * estatísticas, trocar buffers e verificar condição de parada.
+ */
+void simulate_sequential(Simulation *s, Result *res) {
+    int passo = 0;
+
+    // Inicializa os resultados acumulativos
+    res->total_ignicoes = 0;
+    res->pico_quantidade = 0;
+    res->pico_passo = -1;
+
+    // Inicializa as estatísticas com os estados atuais da grade.
+    long long total_cells = (long long)s->config.L * s->config.C;
+
+    res->nao_combustiveis = 0;
+    res->intactas = 0;
+    res->em_chamas = 0;
+    res->queimadas = 0;
+    res->contencao = 0;
+
+    for (long long i = 0; i < total_cells; i++) {
+        switch (s->estado_atual[i]) {
+        case ESTADO_NAO_COMBUSTIVEL:
+            res->nao_combustiveis++;
+            break;
+
+        case ESTADO_INTACTA:
+            res->intactas++;
+            break;
+
+        case ESTADO_CHAMAS:
+            res->em_chamas++;
+            break;
+
+        case ESTADO_QUEIMADA:
+            res->queimadas++;
+            break;
+
+        case ESTADO_CONTENCAO:
+            res->contencao++;
+            break;
         }
     }
 
@@ -286,7 +292,7 @@ void simulate_sequential(Simulation* s, Result *res){
 
     double start = omp_get_wtime();
 
-    while(passo < s->config.P){
+    while (passo < s->config.P) {
         // Ativa as zonas de contenção no passo atual.
         activate_zones(s, passo);
 
@@ -295,7 +301,7 @@ void simulate_sequential(Simulation* s, Result *res){
 
         // Atualiza a variavel acumulativa de ignições.
         res->total_ignicoes += ignicoes;
-        
+
         // Atualiza o pico de ignições.
         if (ignicoes > res->pico_quantidade) {
             res->pico_quantidade = ignicoes;
@@ -308,7 +314,7 @@ void simulate_sequential(Simulation* s, Result *res){
         passo++;
 
         // Se não há mais células em chamas, termina.
-        if(res->em_chamas == 0)
+        if (res->em_chamas == 0)
             break;
     }
     double end = omp_get_wtime();
