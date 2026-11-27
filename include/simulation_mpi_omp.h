@@ -12,10 +12,10 @@ typedef struct LocalSimulation
     
     Cell *cells;            // Informações de cada célula das linhas locais (cobertura e umidade)
     int *current_state;     // Estados atuais das células (com halo)
-    int *next_state;        // Próximos estado das células 
-    int *current_time;      // Tempos de queima atuais das células
-    int *next_time;         // Próximos tempos de queima das células
-    int *activation;        // Passos de ativação das zonas 
+    int *next_state;        // Próximos estado das células (com halo)
+    int *current_time;      // Tempos de queima atuais das células (com halo)
+    int *next_time;         // Próximos tempos de queima das células (com halo)
+    int *activation;        // Passos de ativação das zonas
 } LocalSimulation;
 
 // Contém as estatísticas calculadas localmente em cada processo
@@ -37,6 +37,19 @@ void simulate_local_step(
     const Config *config,
     int step,
     LocalResult *result
+);
+
+// Responsável pela alocação de memória local de cada processo
+int allocate_local_simulation(
+    LocalSimulation *local, 
+    int start_row, 
+    int local_row, 
+    int C
+);
+
+// Responsável pela liberação de memória local de cada processo
+void free_local_simulation(
+    LocalSimulation *local
 );
 
 #endif // SIMULATION_MPI_OMP_H
