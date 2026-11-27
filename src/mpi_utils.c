@@ -5,11 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Lê os dados no processo 0 e distribui a configuração para todos os processos.
 void read_and_broadcast_input(int rank, char *filename, Simulation *simulation,
                               Config *config) {
     if (rank == 0) {
         int input_error = read_input(filename, simulation);
 
+        // Encerra a execução caso ocorra um erro na leitura.
         if (input_error != 0) {
             fprintf(stderr, "Erro ao ler o arquivo de entrada\n");
             free_simulation(simulation);
@@ -19,9 +21,12 @@ void read_and_broadcast_input(int rank, char *filename, Simulation *simulation,
         *config = simulation->config;
     }
 
+    // Compartilha a configuração com todos os processos.
     MPI_Bcast(config, sizeof(*config), MPI_BYTE, 0, MPI_COMM_WORLD);
 }
 
+// Divide as linhas da matriz entre os processos e calcula os dados necessários
+// para a comunicação.
 int calculate_decomposition(const Config *config, int rank, int size,
                             MpiDecomposition *decomp) {
     memset(decomp, 0, sizeof(*decomp));
@@ -29,14 +34,18 @@ int calculate_decomposition(const Config *config, int rank, int size,
     int base_rows = config->L / size;
     int remainder_rows = config->L % size;
 
+    // Distribui as linhas restantes entre os primeiros processos.
     decomp->local_rows = base_rows + (rank < remainder_rows ? 1 : 0);
 
+    // Calcula a primeira linha global pertencente ao processo.
     decomp->start_row =
         rank * base_rows + (rank < remainder_rows ? rank : remainder_rows);
 
+    // Inicialmente, considera que não existem processos vizinhos.
     decomp->anterior_proc = MPI_PROC_NULL;
     decomp->proximo_proc = MPI_PROC_NULL;
 
+    // Identifica os processos vizinhos, quando existem.
     if (decomp->local_rows > 0) {
         if (rank > 0)
             decomp->anterior_proc = rank - 1;
@@ -45,6 +54,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
             decomp->proximo_proc = rank + 1;
     }
 
+    // Aloca os vetores utilizados na distribuição dos dados.
     decomp->send_counts = malloc(size * sizeof(int));
     decomp->displs = malloc(size * sizeof(int));
     decomp->send_counts_bytes = malloc(size * sizeof(int));
@@ -56,6 +66,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
 
     int global_error;
 
+    // Verifica se algum processo apresentou erro de alocação.
     MPI_Allreduce(&allocation_error, &global_error, 1, MPI_INT, MPI_MAX,
                   MPI_COMM_WORLD);
 
@@ -67,6 +78,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
     int offset = 0;
     int invalid_size = 0;
 
+    // Calcula as quantidades e deslocamentos dos dados de cada processo.
     for (int p = 0; p < size; p++) {
         int rows = base_rows + (p < remainder_rows ? 1 : 0);
 
@@ -74,6 +86,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
         long long count_bytes = count * sizeof(Cell);
         long long displacement_bytes = (long long)offset * sizeof(Cell);
 
+        // Verifica se os valores cabem no limite de um inteiro.
         if (count > INT_MAX || (long long)offset + count > INT_MAX ||
             count_bytes > INT_MAX ||
             displacement_bytes + count_bytes > INT_MAX) {
@@ -90,6 +103,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
         offset += (int)count;
     }
 
+    // Verifica se algum processo identificou tamanhos inválidos.
     MPI_Allreduce(&invalid_size, &global_error, 1, MPI_INT, MPI_MAX,
                   MPI_COMM_WORLD);
 
@@ -101,6 +115,7 @@ int calculate_decomposition(const Config *config, int rank, int size,
     return 0;
 }
 
+// Aloca a estrutura local de cada processo e distribui os dados da simulação.
 int distribute_local_data(Simulation *simulation, const Config *config,
                           int rank, const MpiDecomposition *decomp,
                           LocalSimulation *local) {
@@ -109,6 +124,7 @@ int distribute_local_data(Simulation *simulation, const Config *config,
 
     int global_error;
 
+    // Verifica se todos os processos conseguiram alocar a memória.
     MPI_Allreduce(&allocation_error, &global_error, 1, MPI_INT, MPI_MAX,
                   MPI_COMM_WORLD);
 
@@ -117,6 +133,7 @@ int distribute_local_data(Simulation *simulation, const Config *config,
         return 1;
     }
 
+    // Distribui as células entre os processos.
     int error = MPI_Scatterv(
         rank == 0 ? simulation->cells : NULL, decomp->send_counts_bytes,
         decomp->displs_bytes, MPI_BYTE, local->cells,
@@ -127,6 +144,7 @@ int distribute_local_data(Simulation *simulation, const Config *config,
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
+    // Distribui os valores de ativação.
     error = MPI_Scatterv(rank == 0 ? simulation->ativacao : NULL,
                          decomp->send_counts, decomp->displs, MPI_INT,
                          local->ativacao, decomp->send_counts[rank], MPI_INT, 0,
@@ -138,11 +156,35 @@ int distribute_local_data(Simulation *simulation, const Config *config,
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
+    // Inicializa os estados locais com os valores recebidos.
+    error = MPI_Scatterv(rank == 0 ? simulation->estado_atual : NULL,
+                         decomp->send_counts, decomp->displs, MPI_INT,
+                         local->estado_atual + config->C,
+                         decomp->send_counts[rank], MPI_INT, 0, MPI_COMM_WORLD);
+
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Processo %d: erro no MPI_Scatterv de estados\n", rank);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    // Inicializa os tempos locais com os valores recebidos.
+    error = MPI_Scatterv(rank == 0 ? simulation->tempo_atual : NULL,
+                         decomp->send_counts, decomp->displs, MPI_INT,
+                         local->tempo_atual + config->C,
+                         decomp->send_counts[rank], MPI_INT, 0, MPI_COMM_WORLD);
+
+    if (error != MPI_SUCCESS) {
+        fprintf(stderr, "Processo %d: erro no MPI_Scatterv de tempos\n", rank);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
     return 0;
 }
 
+// Realiza a troca das linhas de halo entre processos vizinhos.
 void exchange_halos(LocalSimulation *local, const Config *config,
                     const MpiDecomposition *decomp) {
+    // Processos sem linhas não precisam participar da troca.
     if (local->local_rows == 0)
         return;
 
@@ -151,16 +193,21 @@ void exchange_halos(LocalSimulation *local, const Config *config,
 
     // Inicializa o halo superior na borda global.
     if (decomp->start_row == 0) {
-        for (int j = 0; j < C; j++)
+        for (int j = 0; j < C; j++){
             local->estado_atual[j] = ESTADO_NAO_COMBUSTIVEL;
+            local->tempo_atual[j] = 0;
+        }
     }
 
     // Inicializa o halo inferior na borda global.
     if (decomp->start_row + rows == config->L) {
         int halo_inferior = (rows + 1) * C;
 
-        for (int j = 0; j < C; j++)
+        for (int j = 0; j < C; j++){
             local->estado_atual[halo_inferior + j] = ESTADO_NAO_COMBUSTIVEL;
+            local->tempo_atual[halo_inferior + j] = 0;
+        }
+
     }
 
     // Envia a primeira linha para o processo anterior
@@ -176,11 +223,13 @@ void exchange_halos(LocalSimulation *local, const Config *config,
                  decomp->anterior_proc, 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 }
 
+// Libera a memória utilizada pelas estruturas de decomposição.
 void free_decomposition(MpiDecomposition *decomp) {
     free(decomp->send_counts);
     free(decomp->displs);
     free(decomp->send_counts_bytes);
     free(decomp->displs_bytes);
 
+    // Reinicializa a estrutura.
     memset(decomp, 0, sizeof(MpiDecomposition));
 }

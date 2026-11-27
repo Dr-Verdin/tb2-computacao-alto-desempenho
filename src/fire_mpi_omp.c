@@ -73,13 +73,43 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    // Troca os halos antes da primeira iteração.
+    exchange_halos(&local, &config, &decomp);
+
+    // Armazena os resultados calculados por este processo.
+    LocalResult result = {0};
+
+    // Armazena os resultados consolidados de todos os processos.
+    long long novas_ignicoes_globais = 0;
+    long long total_novas_ignicoes = 0;
+    long long chamas_globais = 0;
+
+    for (int passo = 0; passo < config.P; passo++) {
+        // Executa uma iteração local.
+        simulate_local_step(&local, &config, passo, &result);
+
+        // Soma as novas ignições de todos os processos.
+        MPI_Allreduce(&result.novas_ignicoes, &novas_ignicoes_globais, 1,
+                      MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
+
+        total_novas_ignicoes += novas_ignicoes_globais;
+
+        // Soma a quantidade de células em chamas de todos os processos.
+        MPI_Allreduce(&result.em_chamas, &chamas_globais, 1, MPI_LONG_LONG_INT,
+                      MPI_SUM, MPI_COMM_WORLD);
+
+        // Encerra a simulação se não houver mais células em chamas.
+        if (chamas_globais == 0)
+            break;
+
+        // Troca os halos para a próxima iteração.
+        exchange_halos(&local, &config, &decomp);
+    }
+
     // TEMPORARIO: mostra a distribuicao das linhas.
     printf("Processo %d: linhas %d ate %d (%d linhas)\n", rank,
            decomp.start_row, decomp.start_row + decomp.local_rows - 1,
            decomp.local_rows);
-
-    // TODO: distribuir os estados e tempos iniciais.
-    // Depois disso, realizar a troca dos halos e executar a simulacao.
 
     // Libera a memória.
     free_local_simulation(&local);
