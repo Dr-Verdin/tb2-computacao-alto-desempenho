@@ -166,6 +166,7 @@ static void activate_zones(LocalSimulation *local, int passo) {
     int C = local->C;
 
     // Percorre somente as linhas pertencentes ao processo.
+    #pragma omp parallel for schedule(static)
     for (int linha_local = 1; linha_local <= local->local_rows; linha_local++) {
         for (int coluna = 0; coluna < C; coluna++) {
             int idx_state = linha_local * C + coluna;
@@ -188,15 +189,17 @@ static long long calculate_next_state(LocalSimulation *local,
                                       LocalResult *result) {
     int C = local->C;
 
-    // Zera as estatísticas locais do passo.
-    result->novas_ignicoes = 0;
-    result->nao_combustiveis = 0;
-    result->intactas = 0;
-    result->em_chamas = 0;
-    result->queimadas = 0;
-    result->contencao = 0;
+    // Var. pra usar no reduction
+    long long nv_ig = 0;
+    long long n_com = 0;
+    long long intac = 0;
+    long long em_ch = 0;
+    long long queim = 0;
+    long long contn = 0;
 
     // Percorre somente as linhas pertencentes ao processo.
+    #pragma omp parallel for schedule(static) \
+    	reduction(+:nv_ig,n_com,intac,em_ch,queim,contn)
     for (int linha_local = 1; linha_local <= local->local_rows; linha_local++) {
         for (int coluna = 0; coluna < C; coluna++) {
             // Calcula o próximo estado
@@ -207,34 +210,42 @@ static long long calculate_next_state(LocalSimulation *local,
             // Nova ignição: intacta -> chamas.
             if (local->estado_atual[idx] == ESTADO_INTACTA &&
                 local->proximo_estado[idx] == ESTADO_CHAMAS) {
-                result->novas_ignicoes++;
+                nv_ig++;
             }
 
             // Conta o estado no próximo passo.
             switch (local->proximo_estado[idx]) {
             case ESTADO_NAO_COMBUSTIVEL:
-                result->nao_combustiveis++;
+                n_com++;
                 break;
 
             case ESTADO_INTACTA:
-                result->intactas++;
+                intac++;
                 break;
 
             case ESTADO_CHAMAS:
-                result->em_chamas++;
+                em_ch++;
                 break;
 
             case ESTADO_QUEIMADA:
-                result->queimadas++;
+                queim++;
                 break;
 
             case ESTADO_CONTENCAO:
-                result->contencao++;
+                contn++;
                 break;
             }
         }
     }
-    return result->novas_ignicoes;
+
+    result->novas_ignicoes = nv_ig;
+    result->nao_combustiveis = n_com;
+    result->intactas = intac;
+    result->em_chamas = em_ch;
+    result->queimadas = queim;
+    result->contencao = contn;
+    
+    return nv_ig;
 }
 
 // Troca os ponteiros dos arrays atual <-> próximo (estado e tempo). Operação em
